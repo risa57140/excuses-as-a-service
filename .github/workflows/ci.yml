@@ -70,6 +70,26 @@ jobs:
             BUILD_DATE=${{ env.BUILD_DATE }}
       - name: Scan image (Trivy)
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image --severity HIGH,CRITICAL --exit-code 1 excuses:ci
+      - name: Smoke test
+        run: |
+          docker network create smoke-net
+          docker run -d --name smoke-pg --network smoke-net \
+            -e POSTGRES_PASSWORD=password \
+            -e POSTGRES_DB=excuses \
+            postgres:16-alpine
+          until docker exec smoke-pg pg_isready -U postgres; do sleep 1; done
+          docker run -d --name smoke-app --network smoke-net -p 3000:3000 \
+            -e DATABASE_URL=postgres://postgres:password@smoke-pg:5432/excuses \
+            -e PORT=3000 \
+            excuses:ci
+          for i in $(seq 1 20); do
+            if curl -fsS http://localhost:3000/health >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -f http://localhost:3000/excuses/random
+          docker rm -f smoke-app smoke-pg || true
+          docker network rm smoke-net || true
+
       - name: Tag and push image
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/excuses-as-a-service"
