@@ -35,8 +35,15 @@ jobs:
       - run: npm test
       - run: npm run test:e2e
 
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Scan for secrets
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" zricethezav/gitleaks:v8.30.1 dir /repo
+
   image:
-    needs: test
+    needs: [test, security]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -44,17 +51,30 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v5
+      - name: Set build date
+        run: echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: Login to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Build and push image
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
+          tags: excuses:ci
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+      - name: Scan image (Trivy)
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image --severity HIGH,CRITICAL --exit-code 1 excuses:ci
+      - name: Tag and push image
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/excuses-as-a-service"
           TAG="sha-${GITHUB_SHA:0:7}"
-          docker build \
-            --build-arg GIT_SHA="${GITHUB_SHA}" \
-            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            -t "${IMAGE}:${TAG}" \
-            .
+          docker tag excuses:ci "${IMAGE}:${TAG}"
           docker push "${IMAGE}:${TAG}"
 
   deploy:
@@ -64,8 +84,7 @@ jobs:
     steps:
       - name: Trigger Render deploy
         run: |
-          curl -fsS -X POST \
-            "${{ secrets.RENDER_DEPLOY_HOOK }}&imgURL=ghcr.io%2Frisa57140%2Fexcuses-as-a-service%3Asha-${GITHUB_SHA:0:7}"
+          curl -fsS -X POST             "${{ secrets.RENDER_DEPLOY_HOOK }}&imgURL=ghcr.io%2Frisa57140%2Fexcuses-as-a-service%3Asha-${GITHUB_SHA:0:7}"
       - name: Wait for /version
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
@@ -82,7 +101,7 @@ jobs:
           exit 1
 
   notify-ko:
-    needs: [test, image, deploy]
+    needs: [test, security, image, deploy]
     if: failure()
     runs-on: ubuntu-latest
     steps:
@@ -90,12 +109,10 @@ jobs:
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          curl -fsS -X POST "${{ secrets.DISCORD_WEBHOOK_URL }}" \
-            -H "Content-Type: application/json" \
-            -d "{\"content\":\"❌ Échec du pipeline (sha ${GITHUB_SHA:0:7}) : ${RUN_URL}\"}"
+          curl -fsS -X POST "${{ secrets.DISCORD_WEBHOOK_URL }}"             -H "Content-Type: application/json"             -d "{\"content\":\"❌ Échec du pipeline (sha ${GITHUB_SHA:0:7}) : ${RUN_URL}\"}"
 
   notify-ok:
-    needs: [test, image, deploy]
+    needs: [test, security, image, deploy]
     if: success()
     runs-on: ubuntu-latest
     steps:
@@ -103,6 +120,4 @@ jobs:
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          curl -fsS -X POST "${{ secrets.DISCORD_WEBHOOK_URL }}" \
-            -H "Content-Type: application/json" \
-            -d "{\"content\":\"✅ Déploiement réussi (sha ${GITHUB_SHA:0:7}) : ${RUN_URL}\"}"
+          curl -fsS -X POST "${{ secrets.DISCORD_WEBHOOK_URL }}"             -H "Content-Type: application/json"             -d "{\"content\":\"✅ Déploiement réussi (sha ${GITHUB_SHA:0:7}) : ${RUN_URL}\"}"
