@@ -14,7 +14,7 @@
 
 ### Patch 3 — `03-secret.patch` (« feat: client GitHub »)
 - **Prédiction** : Le job `security` (`gitleaks`) va échouer dès la PR ou le push en détectant un jeton GitHub (`ghp_...`) dans `src/integrations/github.ts`.
-- **Constat** : `src/integrations/github.ts` contient `export const GITHUB_TOKEN = 'ghp_K9x2mQ7vLp4nRw8tYb3cF6hJ1dS5gA0eZuXw';` (ligne 3). `gitleaks` détecte le secret et fait échouer `security`, bloquant le job `image` (`needs: [test, security]`).
+- **Constat** : `src/integrations/github.ts` contient `export const GITHUB_TOKEN = 'ghp_<masque>';` (ligne 3). `gitleaks` détecte le secret et fait échouer `security`, bloquant le job `image` (`needs: [test, security]`).
 - **Comparaison prédiction / constat** : Prédiction exacte.
 
 ### Patch 4 — `04-piege-qui-passe.patch` (« refactor: tirage aléatoire »)
